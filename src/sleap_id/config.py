@@ -44,6 +44,9 @@ DEFAULTS: dict[str, Any] = {
     "min_fragment_length": 4,
     "crops_per_fragment": None,
     "seed": 0,
+    # Fragments: also start a new fragment after a centroid jump at or above this
+    # percentile of all frame-to-frame jumps (None = off; e.g. 99).
+    "split_jumps_percentile": None,
     # Training (read by `train`; `prepare` only checks it). See TRAINING_DEFAULTS.
     "training": None,
 }
@@ -212,6 +215,10 @@ def _validate(cfg: dict, node_names: list[str]) -> list[str]:
                     f"at least min_hull_keypoints={cfg['min_hull_keypoints']}")
     if not isinstance(cfg["seed"], int) or isinstance(cfg["seed"], bool):
         errs.append(f"seed must be an integer, got {cfg['seed']!r}")
+    sp = cfg["split_jumps_percentile"]
+    if sp is not None and (not isinstance(sp, (int, float)) or isinstance(sp, bool) or not 0 < sp < 100):
+        errs.append(f"split_jumps_percentile must be a number between 0 and 100 (exclusive) "
+                    f"or null, got {sp!r}")
     return errs
 
 
@@ -253,6 +260,10 @@ min_hull_keypoints: 3   # fewer usable outline nodes -> no crop
 min_fragment_length: 4  # shorter track runs are not trained on
 crops_per_fragment:     # null = every frame; N = up to N evenly spaced per fragment
 seed: 0                 # for the random steps of training
+
+# --- Fragments -------------------------------------------------------------
+split_jumps_percentile: # null = off; e.g. 99: also start a new fragment after any
+                        # centroid jump in the top 1% of all frame-to-frame jumps
 
 # --- Training --------------------------------------------------------------
 # The loss is checked every 50 batches (lower is better). Training stops, and

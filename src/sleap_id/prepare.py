@@ -124,7 +124,12 @@ def run(slp_file: Path, config_path: Path, video_path: Path | None, video_index:
 
     # 5. selection + plan
     plan = plan_mod.make(frames, out_dir, workers, cache_gb, crop_bytes)
-    sel = selection.build(arr.frame_idx, arr.track, status, cfg, frames, plan.max_crops)
+    centroid_xy = arr.xy[:, node_names.index(cfg["centroid_node"])]
+    sel = selection.build(arr.frame_idx, arr.track, status, cfg, frames, plan.max_crops,
+                          centroid_xy=centroid_xy)
+    if sel.jump_threshold is not None:
+        log.info(f"split at centroid jumps >= {sel.jump_threshold:.2f} px "
+                 f"({cfg['split_jumps_percentile']}th percentile): {sel.n_jump_splits:,} new fragments")
     if sel.n_selected == 0:
         raise PrepareError("no crops selected: no fragment reaches min_fragment_length="
                            f"{cfg['min_fragment_length']} in the selected frames")

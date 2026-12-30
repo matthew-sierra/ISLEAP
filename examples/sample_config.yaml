@@ -47,6 +47,10 @@ min_fragment_length: 4  # shorter track runs are not trained on
 crops_per_fragment:     # null = every frame; N = up to N evenly spaced per fragment
 seed: 0                 # for the random steps of training
 
+# --- Fragments -------------------------------------------------------------
+split_jumps_percentile: # null = off; e.g. 99: also start a new fragment after any
+                        # centroid jump in the top 1% of all frame-to-frame jumps
+
 # --- Training --------------------------------------------------------------
 # The loss is checked every 50 batches (lower is better). Training stops, and
 # saves its final weights, once the loss has reached target_loss AND has not

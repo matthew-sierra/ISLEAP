@@ -124,7 +124,7 @@ if __name__ == "__main__":
     sleap_id.run("mice.predictions.slp", "roles.yaml", output_path="session/")
 ```
 
-**Running the same command again continues where the last run stopped.** Stages that are already done are skipped, and training resumes from its last checkpoint. On a cluster with short time limits, the same command can simply be submitted again until it reports `done`.
+**Running the same command again continues where the last run stopped.** Stages that are already done are skipped, and training resumes from its last checkpoint. On a cluster with short time limits, the same command can simply be submitted again until it reports `done`. To make training stop cleanly before a job's time limit, call `sleap_id.run(..., max_train_seconds=...)`: training then stops right after a checkpoint once that much time has passed, and the next run continues it.
 
 Everything is written into the session folder:
 
@@ -169,7 +169,7 @@ All of the inputs are saved in the YAML file (see `config.py` for every setting 
 4. The training target (`training.target_loss`; see [Choosing `target_loss`](#choosing-target_loss) for the range to use), and optionally how long to wait before stopping (`training.patience_batches`, default 500) and before halving the learning rate (`training.lr_patience_batches`, default 250)
 5. Optionally, a checkpoint from an earlier run to start training from (`training.resume_from`)
 
-The remaining settings (crop size limit, color mode, which SLEAP instances to use, and so on) have defaults that match what idTracker.ai and the previous version of this project used.
+The remaining settings (crop size limit, color mode, which SLEAP instances to use, the optional `split_jumps_percentile` described in [Fragmentation](#3-fragmentation), and so on) have defaults that match what idTracker.ai and the previous version of this project used.
 
 ### 1. Checks
 
@@ -197,6 +197,8 @@ In alignment with idTracker.ai, if the crop would exceed 6400 pixels (`max_crop_
 Handled by `selection.py`
 
 When we try to find consecutive sequences of frames that we could attribute to the same individual animal, we create fragments. Rather than detecting crossings ourselves, we take advantage of the fact that SLEAP already separates individuals from each other: a fragment is a run of consecutive frames in which one SLEAP track holds a croppable instance. A fragment ends wherever its track skips a frame, because inside a gap we do not know where the animal went. Frames where a track holds two instances, and instances with no track, are left out of every fragment.
+
+Optionally, a fragment can also be split where its animal appears to jump. With `split_jumps_percentile: 99`, every frame-to-frame step of the centroid inside a fragment is measured, and any step in the top 1% of all steps in the video starts a new fragment in the frame after the jump, in case SLEAP's tracker swapped two animals there without a gap. The threshold is computed from each video's own steps, so it adapts to the frame rate and the animals' speed. It is off by default: on our five-mouse test video it split 4,299 fragments into 9,488 (a threshold of 9.1 px per frame, at 60 fps), and identity accuracy fell slightly (IDF1 98.8% without it, 98.5% with it), because most of the steps it cut were fast running rather than swaps.
 
 ### 4. Training Sample and HDF5 Creation
 
@@ -228,7 +230,7 @@ $$\text{loss}_{\text{negative}} = \max(0,\ 10 - d)^2 \qquad \text{loss}_{\text{p
 
 As in idTracker.ai, pairs that still have loss are drawn more often in later batches.
 
-Every batch's loss is written to `training_log.csv`. Every 50 batches, the mean loss of those batches is compared with the best so far, and two checkpoints are saved, each replacing the one before it: `latest.pt` (everything needed to continue) and `best.pt` (the best weights). If the loss has not improved for `lr_patience_batches` batches, the learning rate is halved. Training stops once the best mean loss is at or below `target_loss` **and** it has not improved for `patience_batches` batches.
+Every batch's loss and learning rate are written to `training_log.csv`, and every 25 batches the mean loss of those batches is printed, so progress can be followed as it trains. Every 50 batches, the mean loss of those batches is compared with the best so far, and two checkpoints are saved, each replacing the one before it: `latest.pt` (everything needed to continue) and `best.pt` (the best weights). If the loss has not improved for `lr_patience_batches` batches, the learning rate is halved. Training stops once the best mean loss is at or below `target_loss` **and** it has not improved for `patience_batches` batches.
 
 ### 6. Global Fragments and Seeding
 

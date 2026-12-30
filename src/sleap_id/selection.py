@@ -33,6 +33,8 @@ class Selection:
     n_eligible_crops: int       # crops in eligible fragments before any cap
     per_fragment_cap: int | None  # evenly-spaced cap actually applied (None = none)
     budget_limited: bool        # True if the cache budget forced the cap
+    jump_threshold: float | None = None  # px; centroid step that splits a fragment (None = off)
+    n_jump_splits: int = 0      # fragments started after such a jump
 
     @property
     def n_selected(self) -> int:
@@ -67,6 +69,38 @@ def fragments(frame_idx, track, usable):
     run_len = np.bincount(run)
     length[order] = run_len[run]
     return frag, length, int(run_len.size)
+
+
+def split_at_jumps(frame_idx, frag, centroid_xy, percentile: float):
+    """Start a new fragment in the frame after any large centroid jump.
+
+    Every step of the centroid between consecutive frames of one fragment is
+    measured; a step at or above `percentile` (of all steps in the selected frames)
+    is treated as a possible identity swap inside the tracklet, and the frame after
+    it begins a new fragment. Steps with the centroid missing never split.
+
+    -> (fragment_id, fragment_length, n_fragments, threshold_px, n_splits)
+    """
+    frag = frag.copy()
+    length = np.zeros_like(frag)
+    rows = np.flatnonzero(frag >= 0)
+    if rows.size < 2:
+        return frag, length, int(frag.max()) + 1, None, 0
+    rows = rows[np.lexsort((frame_idx[rows], frag[rows]))]          # fragment, then frame
+    same = frag[rows][1:] == frag[rows][:-1]                        # consecutive frames of one fragment
+    c = centroid_xy[rows]
+    step = np.full(len(rows) - 1, np.nan)
+    step[same] = np.hypot(*(c[1:][same] - c[:-1][same]).T)
+    finite = np.isfinite(step)
+    if not finite.any():
+        length[rows] = np.bincount(frag[rows])[frag[rows]]
+        return frag, length, int(frag.max()) + 1, None, 0
+    thr = float(np.percentile(step[finite], percentile))
+    jump = finite & (step >= thr)
+    new = np.cumsum(np.r_[True, ~same | jump]) - 1
+    frag[rows] = new
+    length[rows] = np.bincount(new)[new]
+    return frag, length, int(new.max()) + 1, thr, int(jump.sum())
 
 
 def coexisting_pairs(frame_idx, fragment_id) -> np.ndarray:
@@ -117,11 +151,19 @@ def _cap_for_budget(lengths: np.ndarray, k: int | None, max_crops: int) -> int |
 
 
 def build(frame_idx, track, status, cfg: dict, frames: tuple[int, int],
-          max_crops: int) -> Selection:
+          max_crops: int, centroid_xy=None) -> Selection:
+    """centroid_xy: (N, 2) centroid-node positions, needed when the config's
+    split_jumps_percentile is set."""
     start, stop = frames
     in_range = (frame_idx >= start) & (frame_idx < stop)
     usable = in_range & (status == geometry.OK)
     frag, length, n_frag = fragments(frame_idx, track, usable)
+    thr, n_split = None, 0
+    if cfg.get("split_jumps_percentile") is not None:
+        if centroid_xy is None:
+            raise ValueError("split_jumps_percentile is set but no centroid positions were given")
+        frag, length, n_frag, thr, n_split = split_at_jumps(
+            frame_idx, frag, centroid_xy, cfg["split_jumps_percentile"])
 
     eligible = (frag >= 0) & (length >= cfg["min_fragment_length"])
     elig_ids = np.unique(frag[eligible])
@@ -149,4 +191,4 @@ def build(frame_idx, track, status, cfg: dict, frames: tuple[int, int],
                      selected=selected, crop_row=crop_row, n_fragments=n_frag,
                      n_eligible_fragments=int(elig_ids.size),
                      n_eligible_crops=n_eligible_crops, per_fragment_cap=cap,
-                     budget_limited=budget_limited)
+                     budget_limited=budget_limited, jump_threshold=thr, n_jump_splits=n_split)

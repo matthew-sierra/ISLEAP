@@ -63,6 +63,28 @@ def test_template_round_trips():
     assert cfg["training"]["lr_patience_batches"] == 250
 
 
+def test_split_at_jumps():
+    # one fragment of 6 frames whose centroid jumps 50 px between frames 3 and 4
+    frame = np.arange(6)
+    frag = np.zeros(6, np.int64)
+    xy = np.array([[0, 0], [1, 0], [2, 0], [52, 0], [53, 0], [54, 0]], float)
+    new, length, n, thr, n_split = selection.split_at_jumps(frame, frag, xy, 80)
+    assert n_split == 1 and n == 2 and list(new) == [0, 0, 0, 1, 1, 1] and list(length) == [3] * 6
+    # a missing centroid never splits: steps 1, 2, (nan), (nan), 1.5 -> only the 2 px step
+    # reaches the 99th percentile; the large move across the missing frame is not measured
+    xy = np.array([[0, 0], [1, 0], [3, 0], [np.nan, np.nan], [60, 0], [61.5, 0]])
+    new, _, n, thr, n_split = selection.split_at_jumps(frame, frag, xy, 99)
+    assert n_split == 1 and n == 2 and list(new) == [0, 0, 1, 1, 1, 1], (new, thr)
+
+
+def test_split_setting_validated():
+    cfg = config.resolve(dict(GOOD), NODES)
+    assert cfg["split_jumps_percentile"] is None
+    assert config.resolve({**GOOD, "split_jumps_percentile": 99}, NODES)["split_jumps_percentile"] == 99
+    raises(lambda: config.resolve({**GOOD, "split_jumps_percentile": 100}, NODES),
+           config.ConfigError, "between 0 and 100")
+
+
 def test_parse_frames():
     assert parse_frames(None, 100) == (0, 100)
     assert parse_frames("0:100", 100) == (0, 100)
