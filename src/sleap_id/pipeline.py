@@ -99,10 +99,12 @@ def _predictions_current(path: Path, model: Path, cache_id: str, seeds) -> bool:
 def run(slp_file, config_path, video_path=None, video_index: int = 0, output_path=None,
         overwrite: bool = False, workers: str = "auto", cache_gb: float = 2.0,
         frames_spec: str | None = None, device=None, batch_size: int | None = None,
-        max_batches: int | None = None) -> dict:
+        max_batches: int | None = None, max_train_seconds: float | None = None) -> dict:
     """Run every stage that is not already done. -> summary (also run_summary.json).
 
-    batch_size and max_batches are for tests: max_batches stops training early
+    max_train_seconds stops training cleanly after that much time (for cluster jobs
+    with a time limit); the same call continues it. batch_size and max_batches are
+    for tests: max_batches stops training early
     without finishing it, and the later stages then wait for a run that does.
     """
     t0 = time.time()
@@ -136,7 +138,8 @@ def run(slp_file, config_path, video_path=None, video_index: int = 0, output_pat
         # 2. train
         log.info("[2/5] train")
         kw = {} if batch_size is None else {"batch_size": batch_size}
-        summary["train"] = train.run(out_dir, training, device=device, max_batches=max_batches, **kw)
+        summary["train"] = train.run(out_dir, training, device=device, max_batches=max_batches,
+                                     max_seconds=max_train_seconds, **kw)
         if not train.is_finished(out_dir):
             log.info("training has not finished; run the same command again to continue")
             summary["status"] = "training"

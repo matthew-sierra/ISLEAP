@@ -40,6 +40,7 @@ from sleap_id import contrastive, files, network
 log = logging.getLogger("sleap_id")
 
 CHECK_EVERY = 50
+LOG_EVERY = 25           # a progress line with the mean loss of the last 25 batches
 LR_FACTOR = 0.5
 MIN_LR = 1e-6
 
@@ -66,8 +67,13 @@ def is_finished(session: Path) -> bool:
 
 
 def run(session: Path, training: dict, device=None, batch_size: int = contrastive.BATCH_SIZE,
-        max_batches: int | None = None) -> dict:
-    """Train until the stop rule is met (or `max_batches`, for tests). -> summary."""
+        max_batches: int | None = None, max_seconds: float | None = None) -> dict:
+    """Train until the stop rule is met. -> summary.
+
+    max_seconds stops this call cleanly, right after a checkpoint, once that much
+    wall-clock time has passed (for cluster jobs with a time limit); running
+    again continues. max_batches stops after that many batches (for tests).
+    """
     session = Path(session)
     crops_path = session / "crops.h5"
     with h5py.File(crops_path, "r") as f:
@@ -135,7 +141,7 @@ def run(session: Path, training: dict, device=None, batch_size: int = contrastiv
              f"learning-rate patience {lr_patience} batches")
 
     loss_log = contrastive.LossLog(session / "training_log.csv", resume_batch=batch)
-    window, finished, t_check = [], False, time.time()
+    window, finished, t_check, t_start = [], False, time.time(), time.time()
     try:
         while not finished and (max_batches is None or batch < max_batches):
             t = time.time()
@@ -146,6 +152,10 @@ def run(session: Path, training: dict, device=None, batch_size: int = contrastiv
             lr = opt.param_groups[0]["lr"]
             loss_log.write(batch, stats, lr, dt)
             window.append(stats["loss"])
+            if batch % LOG_EVERY == 0:
+                recent = window[-LOG_EVERY:]
+                log.info(f"batch {batch:6,}  loss (mean of last {len(recent)}) {np.mean(recent):8.4f}  "
+                         f"this batch {stats['loss']:8.4f}  lr {lr:.3g}")
             if batch % CHECK_EVERY:
                 continue
             mean = float(np.mean(window))
@@ -173,9 +183,13 @@ def run(session: Path, training: dict, device=None, batch_size: int = contrastiv
                   latest_p)
             rate = CHECK_EVERY / max(time.time() - t_check, 1e-9)
             t_check = time.time()
-            log.info(f"batch {batch:6,}  mean loss {mean:8.4f}{' *' if improved else '  '} "
+            log.info(f"batch {batch:6,}  checkpoint: 50-batch mean {mean:8.4f}{' *' if improved else '  '} "
                      f"best {best_loss:.4f} (batch {best_batch:,})  "
                      f"lr {opt.param_groups[0]['lr']:.3g}  {rate:.2f} batches/s")
+            if not finished and max_seconds is not None and time.time() - t_start >= max_seconds:
+                log.info(f"time limit of {max_seconds / 60:.0f} min reached at batch {batch:,}; "
+                         "stopped after saving the checkpoint (run again to continue)")
+                break
     finally:
         loss_log.close()
         store.close()
